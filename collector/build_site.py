@@ -280,6 +280,9 @@ def fetch_cameras(started: datetime) -> tuple[list[dict], set[int]]:
             "roadT": r2(lab.get("road_temp")) if near else None,
             "roadTr": r2(lab.get("road_temp_rate")) if near else None,
             "airT": r2(lab.get("air_temp")) if near else None,
+            "frost": r2(lab.get("frost_diff")) if near and lab.get("frost_diff") is not None and lab["frost_diff"] <= 2.0 else None,
+            "vis": int(round(lab["vis_m"])) if near and lab.get("vis_m") is not None and lab["vis_m"] < 1500 else None,
+            "gust": r2(lab.get("gust")) if near and lab.get("gust") is not None and lab["gust"] >= 12.0 else None,
         })
     return cams, need
 
@@ -307,7 +310,35 @@ def attach_history(cams: list[dict], need: set[int], slots: list[datetime]) -> N
                        if "s" in h and is_thin(k, f, h["i"][i], h["s"][i])]
 
 
+def attach_maintenance(cams: list[dict], maint: list[list]) -> None:
+    """Merkitse kameroille lähin 3 h talvikunnossapito (≤ 0,8 km): auraus > suolaus > hiekoitus."""
+    if not maint:
+        return
+    prio = {"plow": 3, "salt": 2, "sand": 1}
+    # Esilaske jokaisen viivan keskipiste nopeaa rajausta varten
+    pts = [(kind, cs[len(cs) // 2][0], cs[len(cs) // 2][1], cs) for kind, cs in maint]
+    for c in cams:
+        lat, lon = c["lat"], c["lon"]
+        best, best_p = None, 0
+        for kind, mx, my, cs in pts:
+            if prio[kind] <= best_p or abs(my - lat) > 0.03 or abs(mx - lon) > 0.06:
+                continue
+            if any(km(lat, lon, p[1], p[0]) <= 0.8 for p in cs):
+                best, best_p = kind, prio[kind]
+                if best_p == 3:
+                    break
+        if best:
+            c["maint"] = best
+
+
 def write_outputs(started: datetime, slots: list[datetime], cams: list[dict]) -> None:
+    try:
+        maint = maintenance_routes(started)
+    except Exception as e:
+        print(f"  ! kunnossapito: {e}", file=sys.stderr)
+        maint = []
+    attach_maintenance(cams, maint)
+
     counts = {k: 0 for k in CLASSES} | {"ei mittausta": 0}
     for c in cams:
         counts[c["cls"] or "ei mittausta"] += 1
@@ -345,11 +376,6 @@ def write_outputs(started: datetime, slots: list[datetime], cams: list[dict]) ->
         {"fetched": datetime.now(timezone.utc).isoformat(), "messages": msgs},
         ensure_ascii=False, separators=(",", ":")))
 
-    try:
-        maint = maintenance_routes(started)
-    except Exception as e:
-        print(f"  ! kunnossapito: {e}", file=sys.stderr)
-        maint = []
     (SITE_DATA / "maintenance.json").write_text(json.dumps(
         {"fetched": datetime.now(timezone.utc).isoformat(), "hours": 3, "lines": maint},
         ensure_ascii=False, separators=(",", ":")))

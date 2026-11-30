@@ -91,6 +91,9 @@ def label(item: dict, stations: dict[int, dict[str, dict]]) -> dict:
         "road_temp": val("TIE_1"),
         "road_temp_rate": val("TIE_1_DERIVAATTA"),
         "air_temp": val("ILMA"),
+        "frost_diff": val("KUURAPISTE_ERO_TIE"),
+        "vis_m": val("NÄKYVYYS_M") if val("NÄKYVYYS_M") is not None else val("NÄKYVYYS_DSC_1"),
+        "gust": val("MAKSIMITUULI"),
         "surface_state_raw": val("TIENPINNAN_TILA_1"),
         "optical_code": val("OPTISEN_ANTURIN_KELI1"),
     })

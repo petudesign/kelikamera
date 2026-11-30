@@ -50,7 +50,7 @@ function renderAll(){
   document.getElementById("locate").setAttribute("aria-label",T().myLoc); document.getElementById("locate").title=T().myLoc;
   setTab("tab-worse",T().tabWorse); setTab("tab-roads",T().tabRoads);
   renderData();
-  if(current) current.type==="cam"?(delete panelEl.dataset.cam,openCam(current.id,true)):current.type==="warnlist"?openWarnList(current.only):openWarn(current.i,true);
+  if(current) current.type==="cam"?(delete panelEl.dataset.cam,openCam(current.id,true)):current.type==="warnlist"?openWarnList(current.only):current.type==="notice"?openNotice(current.m,current.back):current.type==="noticelist"?openNoticeList(current.list):openWarn(current.i,true,current.backOnly);
 }
 
 function counts(){

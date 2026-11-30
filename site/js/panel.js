@@ -22,6 +22,7 @@ function syncCamUrl(id){
 function closePanel(){
   if(typeof closeLightbox==="function") closeLightbox();
   panelEl.classList.remove("on"); current=null; select(""); syncCamUrl(null);
+  if(typeof showRouteTraffic==="function") showRouteTraffic(null);
   delete panelEl.dataset.cam; panelEl.style.minHeight="";
   if(!panelEl.inert){ panelEl.inert=true; if(lastFocus&&document.contains(lastFocus)) lastFocus.focus({preventScroll:true}); lastFocus=null; }
   clearWarnSel(); refreshWarn();
@@ -210,17 +211,32 @@ function loadTraffic(c){
   }).catch(()=>{});
 }
 
+function extraRowsHtml(c,s){
+  if(s.past) return "";
+  const L=T(), rows=[];
+  const row=(icon,label,val)=>`<div class="kv"><dt>${ic(icon)}${label}</dt><dd class="num">${val}</dd></div>`;
+  if(s.k!=="jää/kuura"&&c.roadT!=null&&c.roadT<=0.5&&c.frost!=null&&c.frost<=1.0)
+    rows.push(row("snowflake",L.frostRisk,`<span class="hz-warn">${esc(L.frostNear)}</span>`));
+  if(c.vis!=null&&c.vis<1000)
+    rows.push(row("eye",L.visibility,`<span class="hz-warn">${c.vis} m</span>`));
+  if(c.gust!=null&&c.gust>=15)
+    rows.push(row("wind",L.windGust,`<span class="hz-warn">${num(c.gust," m/s",0)}</span>`));
+  if(c.maint&&L.maintDone[c.maint])
+    rows.push(row("truck",L.maintenance,`<span class="mt-tag mt-${esc(c.maint)}">${esc(L.maintDone[c.maint])}</span>`));
+  return rows.join("");
+}
+
 function camReadings(c,s){
   const L=T(), fr=s.past?(c.hf?c.hf[slot]:null):c.friction;
   const row=(icon,label,val)=>`<div class="kv"><dt>${ic(icon)}${label}</dt><dd class="num">${val}</dd></div>`;
+  const extra=extraRowsHtml(c,s);
   if(s.k==="ei mittausta"&&!s.hourGap){
     if(c.cls) return "";
     const msg=`<strong>${L.noMeasure}</strong>${c.why==="far"?L.far(num(c.km," km")):L.nosensor} ${L.aiNote}`;
-    if(!s.past&&c.why==="nosensor"&&(c.roadT!=null||c.airT!=null)){
-      const rows=(c.roadT!=null?row("thermo",L.roadT,roadTempVal(c)):"")
-        +(c.airT!=null?row("thermoSun",L.airT,num(c.airT," °C")):"");
-      return `<dl class="read">${rows}<p class="read-note">${msg}</p></dl>`;
-    }
+    const tempRows=(!s.past&&c.why==="nosensor")
+      ?((c.roadT!=null?row("thermo",L.roadT,roadTempVal(c)):"")+(c.airT!=null?row("thermoSun",L.airT,num(c.airT," °C")):""))
+      :"";
+    if(tempRows||extra) return `<dl class="read">${tempRows}${extra}<p class="read-note">${msg}</p></dl>`;
     return `<p class="empty">${msg}</p>`;
   }
   const thin=s.k==="ohut"&&!s.past;
@@ -228,7 +244,7 @@ function camReadings(c,s){
     <div class="kv joined"><dt>${ic("gauge")}${L.friction}</dt><dd class="num">${num(fr,"",2)}</dd></div>${scale(fr)}
     ${thin?`<p class="thin">${L.thinIce(num(Math.max(c.ice||0,c.snow||0)," mm",2))}</p>`:""}
     ${s.past?"":row("thermo",L.roadT,roadTempVal(c))+row("thermoSun",L.airT,num(c.airT," °C"))
-      +row("droplet",L.water,num(c.water," mm",2))+row("cloudSnow",L.snow,num(c.snow," mm",2))+row("snowflake",L.ice,num(c.ice," mm",2))}
+      +row("droplet",L.water,num(c.water," mm",2))+row("cloudSnow",L.snow,num(c.snow," mm",2))+row("snowflake",L.ice,num(c.ice," mm",2))+extra}
   </dl>`;
 }
 
@@ -268,6 +284,7 @@ function openCam(id,keep){
   const c=byId[id]; if(!c) return;
   const same=keep&&panelEl.dataset.cam===id&&panelEl.querySelector(".shot");
   if(current&&current.type==="warn") clearWarnSel();
+  if(typeof showRouteTraffic==="function") showRouteTraffic(null);
   current={type:"cam",id}; select(id); syncCamUrl(id); refreshWarn();
   if(!keep){
     if(isMobile()) setCollapsed(true);
@@ -299,29 +316,33 @@ function clearWarnSel(){
   document.querySelectorAll(".warn").forEach(b=>b.removeAttribute("aria-current"));
 }
 
-function openWarn(i,keep){
+function openWarn(i,keep,backOnly){
   if(!keep&&current&&current.type==="warn"&&current.i===i) return closePanel();  // sama uudelleen = pois
   const w=WARN[i]; if(!w) return;
-  current={type:"warn",i}; select("");
+  const hasBack=backOnly!==undefined;
+  current={type:"warn",i,backOnly}; select("");
+  if(typeof showRouteTraffic==="function") showRouteTraffic(null);
   if(isMobile()&&!keep) setCollapsed(true);
   if(ready()){ map.setFilter("warn-sel",["==",["get","i"],i]); refreshWarn(); }
   document.querySelectorAll(".warn").forEach(b=>b.setAttribute("aria-current",String(+b.dataset.i===i)));
   if(!keep){ const b=new maplibregl.LngLatBounds(); w.polygons.flat().forEach(pt=>b.extend(pt)); if(!b.isEmpty()) map.fitBounds(b,{padding:fitPadding(),maxZoom:8}); }
-  const L=T();
+  const L=T(), backHtml=hasBack?`<button type="button" class="backbtn" id="wback">${ic("prev")}<span>${L.back}</span></button>`:"";
   panelEl.setAttribute("aria-label",L.warnings);
   delete panelEl.dataset.cam;
   panelEl.innerHTML=`<div class="scroll">
-    <div class="status" style="--c:var(--warn)"><div><b${areaOf(w).length>40?' class="long"':""}>${esc(areaOf(w))}</b><small>${L.official}</small></div>
+    <div class="status" style="--c:var(--warn)"><div>${backHtml}<b${areaOf(w).length>40?' class="long"':""}>${esc(areaOf(w))}</b><small>${L.official}</small></div>
       <button class="x" aria-label="${L.close}">${X}</button></div>
     <div class="wpanel"><p class="num">${fmtTime(w.onset)} – ${fmtTime(w.expires)}</p>
       <p>${esc(w.description[LANG]||w.description.fi||"")}</p>
       <p class="src">${L.warnSrc} · <a class="btn" href="https://www.ilmatieteenlaitos.fi/varoitukset" target="_blank" rel="noopener">${L.readMore}${ic("ext")}</a></p></div>
   </div>`;
+  const wb=panelEl.querySelector("#wback"); if(wb) wb.onclick=()=>openWarnList(backOnly);
   panelEl.classList.add("on"); panelShown();
 }
 
 function openWarnList(only){
   clearWarnSel(); current={type:"warnlist",only:Array.isArray(only)?only:null}; select(""); refreshWarn();
+  if(typeof showRouteTraffic==="function") showRouteTraffic(null);
   if(isMobile()) setCollapsed(true);
   const L=T();
   panelEl.setAttribute("aria-label",L.warnings);
@@ -330,17 +351,24 @@ function openWarnList(only){
     <div class="status" style="--c:var(--warn)"><div><b>${L.warnings}</b><small>${L.warnSub}</small></div>
       <button class="x" aria-label="${L.close}">${X}</button></div>
     <div class="wlist">${warnItems(current.only)}</div></div>`;
-  panelEl.querySelectorAll(".warn").forEach(b=>b.onclick=()=>openWarn(+b.dataset.i));
+  panelEl.querySelectorAll(".warn").forEach(b=>b.onclick=()=>openWarn(+b.dataset.i,false,current.only));
   panelEl.classList.add("on"); panelShown();
 }
 
-function openNotice(m){
+function noticeTitle(m){
+  const raw=m.t[LANG]||m.t.fi||"";
+  let t=raw.replace(/\.\s*(Tietyö|Roadwork|Liikennetiedote)\.?$/i,"").trim()||raw;
+  if(LANG==="en") t=t.replace(/\bTie\s+(\d+)/g,"Road $1");
+  return t;
+}
+
+function openNotice(m,back){
   if(!m) return;
   if(current&&current.type==="warn") clearWarnSel();
-  current={type:"notice",m}; select(""); syncCamUrl(null); refreshWarn();
+  current={type:"notice",m,back:back||null}; select(""); syncCamUrl(null); refreshWarn();
+  if(typeof showRouteTraffic==="function") showRouteTraffic(back||[m]);
   if(isMobile()) setCollapsed(true);
-  const L=T(), rawTitle=m.t[LANG]||m.t.fi||"", desc=m.d[LANG]||m.d.fi||"";
-  const title=rawTitle.replace(/\.\s*(Tietyö|Roadwork)\.?$/i,"").trim()||rawTitle;
+  const L=T(), title=noticeTitle(m), desc=m.d[LANG]||m.d.fi||"";
   const kind=m.type==="work"?L.roadWork:L.trafficNotice;
   const col=m.type==="work"?"#f59e0b":"#fb7185";
   const span=m.start?(fmtTime(m.start)+(m.end?` – ${fmtTime(m.end)}`:"")):"";
@@ -352,18 +380,45 @@ function openNotice(m){
     return `<li><button type="button" class="item" data-ncam="${esc(c.id)}"><span class="sw" style="background:${COLORS[k]}"></span>
       <span><b>${esc(nameOf(c))}</b><small>${L.cls[k]}</small></span><span class="km num">${num(d," km")}</span></button></li>`;
   }).join("")}</ul></div>`:"";
+  const backHtml=back?`<button type="button" class="backbtn" id="nback">${ic("prev")}<span>${L.back}</span></button>`:"";
   panelEl.setAttribute("aria-label",kind);
   delete panelEl.dataset.cam;
   panelEl.innerHTML=`<div class="scroll">
-    <div class="status" style="--c:${col}"><div><b class="long">${esc(title)}</b><small><span>${ic("tri")}${esc(kind)}</span></small></div>
+    <div class="status" style="--c:${col}"><div>${backHtml}<b class="long">${esc(title)}</b><small><span>${ic("tri")}${esc(kind)}</span></small></div>
       <button class="x" aria-label="${L.close}">${X}</button></div>
     <div class="read ncard">
       ${span?`<div class="kv"><dt>${ic("clock")}${L.valid}</dt><dd class="num nspan">${esc(span)}</dd></div>`:""}
-      ${desc?`<p class="ndesc">${esc(desc)}</p>`:""}
+      ${desc?`<p class="ndesc">${esc(desc)}${L.noticeFiOnly?`<span class="nlang">${esc(L.noticeFiOnly)}</span>`:""}</p>`:""}
     </div>
     ${nearHtml}
     <div class="wpanel nfoot"><p class="src">${L.trafficSrc} · <a class="btn" href="https://liikennetilanne.fintraffic.fi/" target="_blank" rel="noopener">${L.trafficMore}${ic("ext")}</a></p></div>
   </div>`;
+  const nb=panelEl.querySelector("#nback"); if(nb) nb.onclick=()=>openNoticeList(back);
+  panelEl.classList.add("on"); panelShown();
+}
+
+function openNoticeList(list){
+  if(!list||!list.length) return;
+  if(list.length===1) return openNotice(list[0].m||list[0]);
+  clearWarnSel(); current={type:"noticelist",list}; select(""); syncCamUrl(null); refreshWarn();
+  if(typeof showRouteTraffic==="function") showRouteTraffic(list);
+  if(isMobile()) setCollapsed(true);
+  const L=T();
+  panelEl.setAttribute("aria-label",L.routeNotices);
+  delete panelEl.dataset.cam;
+  panelEl.innerHTML=`<div class="scroll">
+    <div class="status" style="--c:#f59e0b"><div><b>${L.routeNotices}</b><small>${L.trafficSrc}</small></div>
+      <button class="x" aria-label="${L.close}">${X}</button></div>
+    <ul class="list" style="padding:10px 8px">${list.map((x,i)=>{
+      const m=x.m||x, col=m.type==="work"?"#f59e0b":"#fb7185", kind=m.type==="work"?L.roadWork:L.trafficNotice;
+      return `<li><button type="button" class="item" data-ni="${i}"><span style="color:${col};display:grid;place-items:center">${ic("tri")}</span>
+        <span><b>${esc(noticeTitle(m))}</b><small>${esc(kind)}</small></span>${x.at!=null?`<span class="km num">${Math.round(x.at)} km</span>`:""}</button></li>`;
+    }).join("")}</ul></div>`;
+  panelEl.querySelectorAll("[data-ni]").forEach(b=>b.onclick=()=>{
+    const x=list[+b.dataset.ni], m=x.m||x;
+    if(ready()) map.flyTo({center:[m.lon,m.lat],zoom:Math.max(map.getZoom(),9),offset:isMobile()?[0,-innerHeight*.28]:[-180,0]});
+    openNotice(m,list);
+  });
   panelEl.classList.add("on"); panelShown();
 }
 

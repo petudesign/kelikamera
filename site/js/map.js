@@ -111,6 +111,11 @@ function addLayers(){
   map.addLayer({id:"traffic-notice",type:"symbol",source:"traffic",filter:["==",["get","type"],"notice"],
     layout:{visibility:"none","icon-image":"tri-notice","icon-size":["interpolate",["linear"],["zoom"],5,0.76,10,1.08],
       "icon-allow-overlap":true,"icon-ignore-placement":true}});
+  map.addSource("rtraffic",{type:"geojson",data:{type:"FeatureCollection",features:[]},maxzoom:12});
+  map.addLayer({id:"rtraffic",type:"symbol",source:"rtraffic",
+    layout:{"icon-image":["match",["get","type"],"work","tri-work","tri-notice"],
+      "icon-size":["interpolate",["linear"],["zoom"],5,0.78,10,1.08],
+      "icon-allow-overlap":true,"icon-ignore-placement":true}});
   map.addSource("cams",{type:"geojson",data:geojson(),maxzoom:11,buffer:32});
   map.addLayer({id:"cams-halo",type:"circle",source:"cams",filter:["==",["get","k"],"jää/kuura"],
     paint:{"circle-radius":["interpolate",["linear"],["zoom"],4,9,10,18],"circle-color":COLORS["jää/kuura"],"circle-opacity":.22,"circle-blur":.6}});
@@ -129,11 +134,12 @@ function addLayers(){
   map.on("mouseenter","cams",e=>{map.getCanvas().style.cursor="pointer";const p=e.features[0].properties;
     tip.setLngLat(e.lngLat).setHTML(`<span class="sw" style="background:${COLORS[p.k]}"></span>${esc(nameOf(byId[p.id]))}<span style="color:var(--text-2)">${T().cls[p.k]}</span>`).addTo(map)});
   map.on("mouseleave","cams",()=>{map.getCanvas().style.cursor="";tip.remove()});
-  const showTrafficTip=e=>{map.getCanvas().style.cursor="pointer";const p=e.features[0].properties, m=TRAFFIC&&TRAFFIC[p.i];
+  const showTrafficTip=e=>{map.getCanvas().style.cursor="pointer";const p=e.features[0].properties;
+    const m=e.features[0].layer.id==="rtraffic"?(ROUTE.traffic&&ROUTE.traffic[p.i]?.m):(TRAFFIC&&TRAFFIC[p.i]);
     if(!m) return;
     const col=m.type==="work"?"#f59e0b":"#fb7185";
-    tip.setLngLat(e.lngLat).setHTML(`<span class="sw" style="background:${col}"></span>${esc(m.t[LANG]||m.t.fi)}`).addTo(map)};
-  ["traffic-notice","traffic-work"].forEach(l=>{
+    tip.setLngLat(e.lngLat).setHTML(`<span style="color:${col};display:inline-grid;place-items:center">${ic("tri")}</span>${esc(noticeTitle(m))}`).addTo(map)};
+  ["traffic-notice","traffic-work","rtraffic"].forEach(l=>{
     map.on("mouseenter",l,showTrafficTip);
     map.on("mouseleave",l,()=>{map.getCanvas().style.cursor="";tip.remove()});
   });
@@ -146,6 +152,8 @@ function addLayers(){
       const best=hits.reduce((a,b)=>d(b)<d(a)?b:a);
       if(d(best)<=r*r) return openCam(best.properties.id);
     }
+    const rth=map.queryRenderedFeatures([[x-r,y-r],[x+r,y+r]],{layers:["rtraffic"]});
+    if(rth.length&&ROUTE.traffic&&ROUTE.traffic[rth[0].properties.i]) return openNotice(ROUTE.traffic[rth[0].properties.i].m,ROUTE.traffic);
     if(workOn){
       const th=map.queryRenderedFeatures([[x-r,y-r],[x+r,y+r]],{layers:["traffic-notice","traffic-work"]});
       if(th.length&&TRAFFIC&&TRAFFIC[th[0].properties.i]) return openNotice(TRAFFIC[th[0].properties.i]);
@@ -173,14 +181,14 @@ function syncTraffic(){
   if(!ready()) return;
   const vis=workOn?"visible":"none";
   ["traffic-notice","traffic-work"].forEach(l=>map.setLayoutProperty(l,"visibility",vis));
-  if(!workOn||TRAFFIC) return;
-  fetch("data/traffic.json").then(r=>r.ok?r.json():null).then(d=>{
-    if(!d||!Array.isArray(d.messages)) return;
-    TRAFFIC=d.messages;
-    map.getSource("traffic").setData({type:"FeatureCollection",features:TRAFFIC.map((m,i)=>({
+  if(!workOn||map.getSource("traffic")._loaded) return;
+  loadTrafficMessages().then(msgs=>{
+    if(!msgs.length) return;
+    const src=map.getSource("traffic"); src._loaded=true;
+    src.setData({type:"FeatureCollection",features:msgs.map((m,i)=>({
       type:"Feature",geometry:{type:"Point",coordinates:[m.lon,m.lat]},properties:{i,type:m.type}
     }))});
-  }).catch(()=>{});
+  });
 }
 // Nosta kaupunkinimet ja päätienumerot kamerapisteiden yläpuolelle ja paranna luettavuutta hienovaraisella halolla.
 function elevateLabels(){
@@ -216,5 +224,10 @@ function applyFilter(){
   map.setFilter("cams",f.length>1?f:null);
   map.setFilter("cams-halo",hidden.has("jää/kuura")?["==",["get","k"],""]
     :["all",["==",["get","k"],"jää/kuura"],["==",["get","dim"],0],...(road!=null?[["==",["get","road"],road]]:[])]);
+}
+function showRouteTraffic(list){
+  if(!ready()) return;
+  const feats=(list||[]).map((x,i)=>{const m=x.m||x; return {type:"Feature",geometry:{type:"Point",coordinates:[m.lon,m.lat]},properties:{i,type:m.type}};});
+  map.getSource("rtraffic").setData({type:"FeatureCollection",features:feats});
 }
 const select=id=>{if(ready())map.setFilter("cams-sel",["==",["get","id"],id])};

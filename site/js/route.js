@@ -37,7 +37,8 @@ document.getElementById("locate").onclick=()=>{
       document.getElementById("from").value=T().myLoc; rstatus(""); maybeRoute();},
     ()=>rstatus(T().locFail),{timeout:10000,maximumAge:300000});
 };
-document.getElementById("rclear").onclick=()=>{ROUTE={ids:new Set(),cams:[],geom:null,km:0,h:0,from:null,to:null};
+document.getElementById("rclear").onclick=()=>{ROUTE={ids:new Set(),cams:[],geom:null,km:0,h:0,from:null,to:null,traffic:[]};
+  if(current&&(current.type==="noticelist"||current.back)) closePanel();
   document.getElementById("from").value=""; document.getElementById("to").value=""; rstatus(""); renderRoute(); setRouteVisible(true);};
 
 // pisteen etäisyys reittiin (km) ja kohta reitillä (km lähdöstä), tasoprojektio riittää tähän mittakaavaan
@@ -81,7 +82,14 @@ async function maybeRoute(){
     const now=Date.now();
     cams.forEach(x=>{x.at*=scale; x.eta=new Date(now+etaSec(x.at)*1000).toISOString();});
     const warns=WARN.map((w,i)=>({w,i})).filter(({w})=>new Date(w.expires)>now&&w.polygons.some(ring=>samples.some(([x,y])=>inPoly(x,y,ring))));
-    ROUTE={...ROUTE,geom:g,km:rt.distance/1000,h:rt.duration/3600,cams,ids:new Set(cams.map(x=>x.c.id)),warns};
+    const allTraffic=await loadTrafficMessages();
+    const rtraffic=[];
+    for(const m of allTraffic){
+      const [dist,at]=project(g,cum,m.lon,m.lat);
+      if(dist<=1.0) rtraffic.push({m,at:at*scale});
+    }
+    rtraffic.sort((a,b)=>(a.m.type===b.m.type?a.at-b.at:(a.m.type==="notice"?-1:1)));
+    ROUTE={...ROUTE,geom:g,km:rt.distance/1000,h:rt.duration/3600,cams,ids:new Set(cams.map(x=>x.c.id)),warns,traffic:rtraffic};
     try{if(ROUTE.from.name!==T().myLoc) localStorage.setItem("route",JSON.stringify({from:ROUTE.from,to:ROUTE.to}))}catch(e){}
     rstatus(""); renderRoute(); setRouteVisible(true); fitRoute();
   }catch(e){ rstatus(T().routeFail); }
@@ -148,6 +156,11 @@ function renderRoute(){
         ${rwarns.length?(()=>{const first=[...rwarns].sort((a,b)=>new Date(a.w.onset)-new Date(b.w.onset))[0];
           return `<li class="warnl">${ic("tri")}<span>${act.length?L.warnOnRoute(act.length):L.warnLater(rwarns.length,fmtTime(first.w.onset))}
           <br><button class="btn lnk" id="rwarns">${L.showWarnings}${ic("list")}</button></span></li>`})():""}
+        ${(ROUTE.traffic&&ROUTE.traffic.length)?(()=>{
+          const nc=ROUTE.traffic.filter(x=>x.m.type==="notice").length, wc=ROUTE.traffic.length-nc;
+          return `<li class="warnl">${ic("cone")}<span>${L.routeTraffic(nc,wc)}
+          <br><button class="btn lnk" id="rnotices">${L.showNotices}${ic("list")}</button></span></li>`;
+        })():""}
         ${pct?`<li class="gray">${ic("dashed")}<span>${L.unmeasured(pct,Math.round(gap/10)*10,kmf(ga),kmf(gb))}</span></li>`:""}
       </ul>
       <p class="disc">${L.disclaimer}</p>
@@ -160,6 +173,7 @@ function renderRoute(){
   el.querySelectorAll(".item").forEach(b=>b.onclick=()=>{const c=byId[b.dataset.id]; if(isMobile()) setCollapsed(true);
     map.flyTo({center:[c.lon,c.lat],zoom:Math.max(map.getZoom(),9),offset:isMobile()?[0,-innerHeight*.28]:[-180,0]}); openCam(c.id)});
   const rw=document.getElementById("rwarns"); if(rw) rw.onclick=()=>openWarnList(rwarns.map(x=>x.i));
+  const rn=document.getElementById("rnotices"); if(rn) rn.onclick=()=>openNoticeList(ROUTE.traffic);
   // puhelimessa lomake piiloon, kun reitti on löytynyt: yhteenveto mahtuu korttiin
   const pr=document.getElementById("p-route"); pr.classList.add("has-route"); pr.classList.remove("editing");
   renderWorse(worsening());
