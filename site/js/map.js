@@ -190,6 +190,14 @@ function syncTraffic(){
     }))});
   });
 }
+function syncRadar(){
+  if(!ready()) return;
+  if(radarOn&&!map.getSource("radar")){
+    map.addSource("radar",{type:"raster",tiles:["https://openwms.fmi.fi/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&layers=Radar:suomi_dbz_eureffin&styles=&format=image/png&transparent=true&crs=EPSG:3857&width=256&height=256&bbox={bbox-epsg-3857}"],tileSize:256});
+    map.addLayer({id:"radar",type:"raster",source:"radar",paint:{"raster-opacity":.62,"raster-fade-duration":200}},"cams-halo");
+  }
+  if(map.getLayer("radar")) map.setLayoutProperty("radar","visibility",radarOn?"visible":"none");
+}
 // Nosta kaupunkinimet ja päätienumerot kamerapisteiden yläpuolelle ja paranna luettavuutta hienovaraisella halolla.
 function elevateLabels(){
   const styles={

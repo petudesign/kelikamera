@@ -14,8 +14,8 @@ const I18N = {
   fi: {
     locale: "fi-FI",
     airFmi: "Ilma (FMI · Espoo)", snowDepth: "Lumensyvyys", roadSurface: "Tienpinta (lähimmät)",
-    overview: "Yleiskuva", signs: "Opasteet", maint: "Suolaus ja auraus (3 h)", works: "Tietyöt ja häiriöt",
-    areaCams: "Kamerat alueella",
+    overview: "Yleiskuva", signs: "Opasteet", maint: "Suolaus ja auraus (3 h)", works: "Tietyöt ja häiriöt", radar: "Sadetutka",
+    areaCams: "Kamerat alueella", forecast: "Ennuste", fogLbl: "Sumu / näkyvyys", windLbl: "Sivutuuli (puuska)",
     plow: "Auraus", salt: "Suolaus", sand: "Hiekoitus", simTitle: "Simulaatio & esikatselu",
     manual: "Manuaali", surfaceLbl: "Tienpinta", wDry: "Kuiva", wWet: "Märkä", wSnow: "Lumi",
     wIce: "Jää", wMixed: "Sekakeli", precipLbl: "Sade", pNone: "Ei", pRain: "Vesi", pSnow: "Lumi",
@@ -42,8 +42,8 @@ const I18N = {
   en: {
     locale: "en-GB",
     airFmi: "Air (FMI · Espoo)", snowDepth: "Snow depth", roadSurface: "Road surface (nearest)",
-    overview: "Overview", signs: "Signs", maint: "Salting & plowing (3 h)", works: "Roadworks & notices",
-    areaCams: "Cameras in area",
+    overview: "Overview", signs: "Signs", maint: "Salting & plowing (3 h)", works: "Roadworks & notices", radar: "Rain radar",
+    areaCams: "Cameras in area", forecast: "Forecast", fogLbl: "Fog / visibility", windLbl: "Crosswind (gust)",
     plow: "Plowing", salt: "Salting", sand: "Sanding", simTitle: "Simulation & preview",
     manual: "Manual", surfaceLbl: "Road surface", wDry: "Dry", wWet: "Wet", wSnow: "Snow",
     wIce: "Ice", wMixed: "Mixed", precipLbl: "Precip.", pNone: "Off", pRain: "Rain", pSnow: "Snow",
@@ -767,6 +767,10 @@ const app = {
   playing: false,
   playTimer: null,
   fmiHistory: [],      // [{ms, t2m, snow_aws, ri_10min, vis, wawa}]
+  fmiForecast: [],     // [{ms, t2m, precip1h, gust, cloud}]
+  windGust: 0,
+  radarOn: false,
+  radarMesh: null,
   classes: ["kuiva", "kostea", "märkä", "luminen", "jää/kuura"],
   speedMult: 1,
   flowOn: true,
@@ -829,8 +833,7 @@ function getActiveSeason() {
 }
 
 function getActiveDate() {
-  if (app.slot >= 24) return new Date();
-  return new Date(Date.now() - (24 - app.slot) * 3600000);
+  return new Date(Date.now() + (app.slot - 24) * 3600000);
 }
 
 // Astronomical solar position (altitude in degrees, azimuth in radians from North clockwise)
@@ -1766,14 +1769,47 @@ async function fetchFmi24h() {
   }
 }
 
+async function fetchFmiForecast6h() {
+  const startIso = new Date().toISOString().slice(0, 19) + "Z";
+  const endIso = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 19) + "Z";
+  const url = `https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature&storedquery_id=fmi::forecast::harmonie::surface::point::simple&place=Espoo&timestep=60&starttime=${encodeURIComponent(startIso)}&endtime=${encodeURIComponent(endIso)}&parameters=Temperature,Precipitation1h,WindGust,TotalCloudCover`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const xmlText = await res.text();
+    const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+    const els = doc.getElementsByTagNameNS("http://xml.fmi.fi/schema/wfs/2.0", "BsWfsElement");
+    const byTime = new Map();
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const t = el.getElementsByTagNameNS("*", "Time")[0]?.textContent;
+      const p = el.getElementsByTagNameNS("*", "ParameterName")[0]?.textContent;
+      const v = Number(el.getElementsByTagNameNS("*", "ParameterValue")[0]?.textContent);
+      if (!t || !p || Number.isNaN(v)) continue;
+      if (!byTime.has(t)) byTime.set(t, { ms: new Date(t).getTime(), time: t });
+      byTime.get(t)[p] = v;
+    }
+    return [...byTime.values()].sort((a, b) => a.ms - b.ms).map((r) => ({
+      ms: r.ms,
+      t2m: r.Temperature ?? null,
+      precip1h: r.Precipitation1h ?? 0,
+      gust: r.WindGust ?? 0,
+      cloud: r.TotalCloudCover ?? null,
+    }));
+  } catch (_) {
+    return [];
+  }
+}
+
 async function initAll() {
   const headers = { "Digitraffic-User": "kelikamera-3d-demo" };
-  const [tileRes, camsRes, stRes, dataRes, fmiRows, signsRes, maintRes, trafficRes, warnRes, wxRes] = await Promise.all([
+  const [tileRes, camsRes, stRes, dataRes, fmiRows, fmiFcRows, signsRes, maintRes, trafficRes, warnRes, wxRes] = await Promise.all([
     fetch("../data/tile_leppavaara.json"),
     fetch("../data/latest.json"),
     fetch("https://tie.digitraffic.fi/api/tms/v1/stations", { headers }),
     fetch("https://tie.digitraffic.fi/api/tms/v1/stations/data", { headers }),
     fetchFmi24h(),
+    fetchFmiForecast6h(),
     fetch("https://tie.digitraffic.fi/api/variable-sign/v1/signs", { headers }).catch(() => null),
     fetch("../data/maintenance.json").catch(() => null),
     fetch("../data/traffic.json").catch(() => null),
@@ -1782,6 +1818,7 @@ async function initAll() {
   ]);
 
   app.fmiHistory = fmiRows || [];
+  app.fmiForecast = fmiFcRows || [];
   app.tile = await tileRes.json();
   buildWorldFromTile(app.tile);
 
@@ -1827,6 +1864,10 @@ async function initAll() {
         c.roadT = pickVal(v, "TIE_1");
         c.roadTr = pickVal(v, "TIE_1_DERIVAATTA");
         c.airT = pickVal(v, "ILMA");
+        const visV = pickVal(v, "NÄKYVYYS_M") ?? pickVal(v, "NÄKYVYYS_DSC_1");
+        const gustV = pickVal(v, "MAKSIMITUULI") ?? pickVal(v, "TUULEN_NOPEUS");
+        c.vis = visV != null && visV < 1500 ? Math.round(visV) : null;
+        c.gust = gustV != null && gustV >= 12 ? gustV : null;
         c.thin = Boolean((cls === "jää/kuura" || cls === "luminen") && fr != null && fr >= R.thinFriction && Math.max(ice || 0, snow || 0) < R.thinLayer);
       }
     }
@@ -2942,22 +2983,49 @@ function updateCameraPointsForSlot() {
   app.liveCondition = normCond(dominant);
 }
 
+function getForecastAt(ms) {
+  if (!app.fmiForecast.length) return null;
+  let best = app.fmiForecast[0], bestD = Infinity;
+  for (const r of app.fmiForecast) {
+    const d = Math.abs(r.ms - ms);
+    if (d < bestD) { bestD = d; best = r; }
+  }
+  return best;
+}
+
 function applyAtmosphere() {
   updateCameraPointsForSlot();
-  const fmi = getActiveFmi();
   const activeDate = getActiveDate();
+  const isForecast = app.slot > 24;
+  const fmi = isForecast ? null : getActiveFmi();
+  const fc = isForecast ? getForecastAt(activeDate.getTime()) : null;
   const solar = computeSolarPosition(activeDate);
 
   const mode = app.weatherMode;
   const s = getActiveSeason();
   const t = getEffectiveTimeBucket();
-  const w = mode === "live" ? app.liveCondition : mode;
 
-  // Automatic ground snow cover from FMI snow_aws (>= 2 cm), independent of salted road surface!
-  const fmiSnowCm = fmi?.snow_aws ?? 0;
-  const fmiRainMm = fmi?.ri_10min ?? 0;
-  const fmiTemp = fmi?.t2m ?? null;
-  const fmiVis = fmi?.vis ?? 50000;
+  // Automatic ground snow cover from FMI observations (or predicted condition in +1..+6 h forecast)
+  const lastObs = app.fmiHistory.length ? app.fmiHistory[app.fmiHistory.length - 1] : null;
+  const fmiSnowCm = (fmi?.snow_aws ?? lastObs?.snow_aws ?? 0);
+  const fmiRainMm = isForecast ? (fc?.precip1h ?? 0) : (fmi?.ri_10min ?? 0);
+  const fmiTemp = isForecast ? (fc?.t2m ?? lastObs?.t2m ?? null) : (fmi?.t2m ?? null);
+
+  // Merge local road weather station visibility & crosswind gusts!
+  let localMinVis = Infinity, localMaxGust = 0;
+  for (const c of app.cameras || []) {
+    if (c.vis != null && c.vis < localMinVis) localMinVis = c.vis;
+    if (c.gust != null && c.gust > localMaxGust) localMaxGust = c.gust;
+  }
+  const fmiVis = Math.min(fmi?.vis ?? 50000, localMinVis);
+  app.windGust = isForecast ? Math.max(fc?.gust ?? 0, localMaxGust) : localMaxGust;
+
+  let effectiveLive = app.liveCondition;
+  if (isForecast && fc) {
+    if (fmiRainMm >= 0.2) effectiveLive = (fmiTemp !== null && fmiTemp <= 0.5) ? "luminen" : "märkä";
+    else if (fmiTemp !== null && fmiTemp <= 0.5 && (app.liveCondition === "märkä" || app.liveCondition === "jää")) effectiveLive = "jää";
+  }
+  const w = mode === "live" ? effectiveLive : mode;
 
   let activePrecip = app.precipMode;
   if (activePrecip === "auto") {
@@ -3020,7 +3088,8 @@ function applyAtmosphere() {
 
   skyUniforms.topColor.value.setHex(preset.top);
   skyUniforms.horizonColor.value.setHex(preset.hor);
-  skyUniforms.cloudCover.value = activePrecip !== "none" ? 0.78 : (s === "summer" ? 0.38 : 0.48);
+  const fcCloud = isForecast && fc && fc.cloud != null ? Math.max(0.18, Math.min(0.88, fc.cloud / 100)) : null;
+  skyUniforms.cloudCover.value = fcCloud ?? (activePrecip !== "none" ? 0.78 : (s === "summer" ? 0.38 : 0.48));
   skyUniforms.cloudColor.value.setHex(
     t === "night" ? 0x26354f
     : (t === "dawn" || t === "dusk") ? 0xd9a896
@@ -3097,11 +3166,12 @@ function applyAtmosphere() {
   // Update Live HUD Strip & Manual override indicator
   const L = T();
   $("fmi-temp").textContent = fmiTemp !== null ? fmtFi(fmiTemp, 1, " °C") : "–";
-  $("fmi-snow").textContent = fmi ? `${Math.round(fmiSnowCm)} cm` : "–";
-  $("live-cond").textContent = L.cls[app.liveCondition] || app.liveCondition;
+  $("fmi-snow").textContent = (fmi || lastObs) ? `${Math.round(fmiSnowCm)} cm` : "–";
+  $("live-cond").textContent = L.cls[w] || w;
   const visKm = fmiVis >= 1000 ? `${Math.round(fmiVis / 1000)} km` : `${Math.round(fmiVis)} m`;
   const sunStr = solar.altDeg > 0 ? `${L.sun} +${Math.round(solar.altDeg)}°` : `${L.sun} ${Math.round(solar.altDeg)}°`;
-  app.metaTail = `${L.vis} ${visKm} · ${sunStr}${fmiRainMm >= 0.2 ? ` · ${L.rain} ${fmtFi(fmiRainMm, 1, " mm/h")}` : ""}`;
+  const gustStr = app.windGust >= 10 ? ` · ${Math.round(app.windGust)} m/s` : "";
+  app.metaTail = `${L.vis} ${visKm} · ${sunStr}${fmiRainMm >= 0.2 ? ` · ${L.rain} ${fmtFi(fmiRainMm, 1, " mm/h")}` : ""}${gustStr}`;
   updateLiveLocation(true);
 
   const isManual = app.weatherMode !== "live" || app.precipMode !== "auto" || app.seasonMode !== "auto" || app.timeMode !== "auto";
@@ -3127,6 +3197,7 @@ const ICONS = {
   snow: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01"/><path d="M8 19h.01"/><path d="M12 17h.01"/><path d="M12 21h.01"/><path d="M16 15h.01"/><path d="M16 19h.01"/></svg>`,
   ice: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>`,
   car: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`,
+  wind: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/></svg>`,
 };
 
 function fmtFi(v, dec = 1, unit = "") {
@@ -3142,10 +3213,17 @@ function fmtClock(d) {
 function renderTimeline() {
   const out = $("tlabel"), s = $("slider"), barsEl = $("tbars"), ticksEl = $("tticks"), playBtn = $("play");
   const nowMs = Date.now();
-  const slotDates = Array.from({ length: 25 }, (_, i) => new Date(nowMs - (24 - i) * 3600000));
+  const totalSlots = 31; // 0..23 (-24h..-1h), 24 (Nyt), 25..30 (+1h..+6h FMI forecast)
+  const slotDates = Array.from({ length: totalSlots }, (_, i) => new Date(nowMs + (i - 24) * 3600000));
   const pool = app.allCameras && app.allCameras.length ? app.allCameras : app.cameras;
 
-  const sc = slotDates.map((_, i) => {
+  const sc = slotDates.map((dt, i) => {
+    if (i > 24) {
+      const fc = getForecastAt(dt.getTime());
+      const precip = fc?.precip1h ?? 0;
+      const t2m = fc?.t2m ?? null;
+      return { ice: 0, snow: 0, any: 1, fc: true, precip, t2m };
+    }
     let ice = 0, snow = 0, any = 0;
     for (const c of pool) {
       let cls = c.thin ? "ohut" : (c.cls || "none");
@@ -3157,12 +3235,19 @@ function renderTimeline() {
       if (cls === "jää/kuura") ice++;
       else if (cls === "luminen") snow++;
     }
-    return { ice, snow, any };
+    return { ice, snow, any, fc: false };
   });
-  // Digitraffic's rolling ~23 h history often has -1 at slot 0; carry slot 1 so the first bar isn't an empty gap
   if (sc.length > 1 && sc[0].any === 0 && sc[1].any > 0) sc[0] = { ...sc[1] };
-  const max = Math.max(10, ...sc.map((x) => x.ice + x.snow));
+  const max = Math.max(10, ...sc.filter((x) => !x.fc).map((x) => x.ice + x.snow));
+  const L = T();
   barsEl.innerHTML = sc.map((x, i) => {
+    if (x.fc) {
+      const hPct = Math.min(100, x.precip > 0.1 ? Math.max(22, x.precip * 35) : (x.t2m != null && x.t2m <= 0.5 ? 16 : 0));
+      const fcCol = x.precip >= 0.2 ? (x.t2m != null && x.t2m <= 0.5 ? CLS_COLOR.luminen : "#38bdf8") : "#60a5fa";
+      return `<div class="col fc${i === app.slot ? " sel" : ""}" title="+${i - 24} h · ${L.forecast} ${x.t2m != null ? fmtFi(x.t2m, 1, " °C") : ""}">${
+        hPct ? `<i style="height:${hPct.toFixed(1)}%;background:${fcCol}"></i>` : ""
+      }</div>`;
+    }
     const n = x.ice + x.snow;
     const hi = (x.ice / max) * 100;
     const hs = (x.snow / max) * 100;
@@ -3171,18 +3256,29 @@ function renderTimeline() {
     }</div>`;
   }).join("");
 
-  const tickIdxs = window.innerWidth < 400 ? [0, 12, 24] : [0, 6, 12, 18, 24];
-  ticksEl.innerHTML = tickIdxs.map((i) => `<span style="left:${((i + 0.5) / 25 * 100).toFixed(2)}%">${fmtClock(slotDates[i])}</span>`).join("");
+  const tickIdxs = window.innerWidth < 400 ? [0, 24, 30] : [0, 8, 16, 24, 30];
+  ticksEl.innerHTML = tickIdxs.map((i) => {
+    const lbl = i === 24 ? L.now : i === 30 ? "+6 h" : fmtClock(slotDates[i]);
+    return `<span style="left:${((i + 0.5) / totalSlots * 100).toFixed(2)}%">${lbl}</span>`;
+  }).join("");
 
   const cur = sc[app.slot] || { ice: 0, snow: 0 };
-  const slipN = cur.ice + cur.snow;
-  const L = T();
   s.value = String(app.slot);
-  const clockStr = app.slot === 24 ? L.now : slotDates[app.slot].toLocaleTimeString(L.locale, { weekday: "short", hour: "2-digit", minute: "2-digit" });
-  out.innerHTML = `${clockStr}<small title="Liukkaat kamerat koko Suomessa">${L.slip(slipN)}</small>`;
-  out.classList.toggle("past", app.slot !== 24);
+  if (app.slot > 24) {
+    const fc = getForecastAt(slotDates[app.slot].getTime());
+    const tStr = fc && fc.t2m != null ? fmtFi(fc.t2m, 1, " °C") : "";
+    out.innerHTML = `+${app.slot - 24} h<small>${escHtml(L.forecast)}${tStr ? ` · ${tStr}` : ""}</small>`;
+    out.classList.remove("past");
+    out.classList.add("fc");
+  } else {
+    const slipN = cur.ice + cur.snow;
+    const clockStr = app.slot === 24 ? L.now : slotDates[app.slot].toLocaleTimeString(L.locale, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    out.innerHTML = `${clockStr}<small title="Liukkaat kamerat koko Suomessa">${L.slip(slipN)}</small>`;
+    out.classList.toggle("past", app.slot < 24);
+    out.classList.remove("fc");
+  }
   playBtn.innerHTML = app.playing ? PAUSE_SVG : PLAY_SVG;
-  playBtn.setAttribute("aria-label", app.playing ? "Tauko" : "Toista 24 h aikajana");
+  playBtn.setAttribute("aria-label", app.playing ? "Tauko" : "Toista aikajana");
 }
 
 // ---- Raycast Picking & Hover Cursor + 3D Tooltip ----
@@ -3349,7 +3445,8 @@ async function syncCameraPhotoForSlot(cam) {
   const preset = getSelectedPreset(cam);
   if (app.slot >= 24) {
     imgEl.src = `${preset.url}?t=${Math.floor(Date.now() / 60000)}`;
-    capEl.innerHTML = `${ICONS.cam}Kamerakuva · Fintraffic · nyt`;
+    const fcNote = app.slot > 24 ? ` (${T().forecast} +${app.slot - 24} h)` : ` · ${T().now.toLowerCase()}`;
+    capEl.innerHTML = `${ICONS.cam}${T().camShot}${fcNote}`;
     return;
   }
   const targetMs = getActiveDate().getTime();
@@ -3557,6 +3654,8 @@ function openCameraCard(cam, skipFly = false) {
         ${cam.water != null ? `<div class="kv"><dt>${ICONS.drop}${L.water}</dt><dd>${fmtFi(cam.water, 2, " mm")}</dd></div>` : ""}
         ${cam.snow != null ? `<div class="kv"><dt>${ICONS.snow}${L.snow}</dt><dd>${fmtFi(cam.snow, 2, " mm")}</dd></div>` : ""}
         ${cam.ice != null ? `<div class="kv"><dt>${ICONS.ice}${L.ice}</dt><dd>${fmtFi(cam.ice, 2, " mm")}</dd></div>` : ""}
+        ${cam.vis != null ? `<div class="kv"><dt>${ICONS.eye}${L.fogLbl}</dt><dd class="hz-warn num">${cam.vis} m</dd></div>` : ""}
+        ${cam.gust != null ? `<div class="kv"><dt>${ICONS.wind}${L.windLbl}</dt><dd class="hz-warn num">${fmtFi(cam.gust, 1, " m/s")}</dd></div>` : ""}
         ${tmsHtml}
       </dl>
       ${stripHtml}
@@ -3708,6 +3807,29 @@ $("t-works")?.addEventListener("click", (e) => {
   if (app.worksGroup) app.worksGroup.visible = app.worksOn;
 });
 
+$("t-radar")?.addEventListener("click", (e) => {
+  app.radarOn = !app.radarOn;
+  e.currentTarget.setAttribute("aria-pressed", String(app.radarOn));
+  if (app.radarOn && !app.radarMesh && app.tile) {
+    const [south, west, north, east] = app.tile.bounds;
+    const w = (east - west) * 111320 * Math.cos(app.tile.center[1] * Math.PI / 180);
+    const h = (north - south) * 110540;
+    const url = `https://openwms.fmi.fi/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&layers=Radar:suomi_dbz_eureffin&styles=&format=image/png&transparent=true&crs=EPSG:4326&width=512&height=512&bbox=${south},${west},${north},${east}`;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin("anonymous");
+    const tex = loader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(0, 145, 0);
+    mesh.renderOrder = 4;
+    scene.add(mesh);
+    app.radarMesh = mesh;
+  }
+  if (app.radarMesh) app.radarMesh.visible = app.radarOn;
+});
+
 // 24 h timeline controls (same #slider & #play as 2D Kelikamera)
 $("slider").addEventListener("input", (e) => {
   app.slot = Number(e.target.value);
@@ -3721,9 +3843,9 @@ $("play").addEventListener("click", () => {
   app.playing = !app.playing;
   clearInterval(app.playTimer);
   if (app.playing) {
-    if (app.slot >= 24) app.slot = 0;
+    if (app.slot >= 30) app.slot = 0;
     app.playTimer = setInterval(() => {
-      app.slot = (app.slot + 1) % 25;
+      app.slot = (app.slot + 1) % 31;
       renderTimeline();
       renderCameraCards();
       applyAtmosphere();
@@ -3847,24 +3969,30 @@ function animate(ts) {
     app.taillightMesh.instanceMatrix.needsUpdate = true;
   }
 
-  // Snowfall
+  // Snowfall (slanted by live/forecast crosswind gusts!)
   if (app.snowPoints && app.snowPoints.visible && !app.reducedMotion) {
     const pos = app.snowPoints.geometry.attributes.position.array;
     app.snowPoints.position.set(camState.tx, 0, camState.tz);
+    const windDrift = app.windGust >= 6 ? app.windGust * 2.2 : 0;
     for (let i = 0; i < pos.length; i += 3) {
-      pos[i] += Math.sin(ts * 0.001 + i) * 3.5 * dt;
+      pos[i] += (Math.sin(ts * 0.001 + i) * 3.5 + windDrift) * dt;
+      if (pos[i] > 500) pos[i] -= 1000;
       pos[i + 1] -= 22 * dt;
       if (pos[i + 1] < 0) pos[i + 1] = 260;
     }
     app.snowPoints.geometry.attributes.position.needsUpdate = true;
   }
 
-  // Rain streaks
+  // Rain streaks (slanted when crosswind gusts are strong!)
   if (app.rainLines && app.rainLines.visible && !app.reducedMotion) {
     const pos = app.rainLines.geometry.attributes.position.array;
     app.rainLines.position.set(camState.tx, 0, camState.tz);
     const dy = 115 * dt;
+    const dxWind = app.windGust >= 8 ? app.windGust * 3.0 * dt : 0;
     for (let i = 0; i < pos.length; i += 6) {
+      pos[i] += dxWind;
+      pos[i + 3] += dxWind;
+      if (pos[i] > 500) { pos[i] -= 1000; pos[i + 3] -= 1000; }
       pos[i + 1] -= dy;
       pos[i + 4] -= dy;
       if (pos[i + 1] < 0) {

@@ -58,6 +58,9 @@ body:has(.panel.on) .d3-ctrls{right:400px}
   .d3-ctrls{display:none}
 }
 .d3-sim{padding:2px 14px 14px;display:flex;flex-direction:column;gap:10px}
+.tbars .col.fc{background:rgba(56,189,248,.11)}
+.tbars .col.fc.sel{background:rgba(56,189,248,.24);box-shadow:0 0 0 1.5px #38bdf8}
+.timeline output.fc{color:#38bdf8}
 .d3-row{display:flex;flex-direction:column;gap:2px}
 .d3-inline{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .d3-lbl{font-size:12px;color:var(--text-2)}

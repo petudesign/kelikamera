@@ -2,7 +2,7 @@
 <html lang="fi">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://weathercam.digitraffic.fi; font-src 'self'; connect-src 'self' https://tie.digitraffic.fi https://opendata.fmi.fi;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://weathercam.digitraffic.fi https://openwms.fmi.fi; font-src 'self'; connect-src 'self' https://tie.digitraffic.fi https://opendata.fmi.fi;">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0a0a0a">
 <meta name="color-scheme" content="dark">
@@ -57,6 +57,7 @@
       <div class="layer-row" id="op-layers" role="group" aria-label="Karttatasot">
         <button type="button" class="lchip" id="t-maint" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg><span data-i18n="maint">Suolaus ja auraus (3 h)</span></button>
         <button type="button" class="lchip" id="t-works" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m20.9 18.55-8-15.98a1 1 0 0 0-1.8 0l-8 15.98"/><ellipse cx="12" cy="19" rx="9" ry="3"/></svg><span data-i18n="works">Tietyöt ja häiriöt</span></button>
+        <button type="button" class="lchip" id="t-radar" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></svg><span data-i18n="radar">Sadetutka</span></button>
         <button type="button" class="lchip" id="t-signs" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.387.56l2.307 2.22a1 1 0 0 1 0 1.44l-2.307 2.22A2 2 0 0 1 18 13H6a2 2 0 0 1-1.387-.56l-2.306-2.22a1 1 0 0 1 0-1.44l2.306-2.22A2 2 0 0 1 6 6z"/></svg><span data-i18n="signs">Opasteet</span></button>
       </div>
       <div class="mkey" id="maint-key" hidden>
@@ -182,7 +183,7 @@
   <button type="button" class="play" id="play" aria-label="Toista 24 h aikajana"></button>
   <div class="tl">
     <div class="tbars" id="tbars" aria-hidden="true"></div>
-    <input type="range" id="slider" min="0" max="24" value="24" step="1" aria-label="Aikajana">
+    <input type="range" id="slider" min="0" max="30" value="24" step="1" aria-label="Aikajana">
     <div class="tticks" id="tticks" aria-hidden="true"></div>
   </div>
   <output id="tlabel" for="slider"></output>
