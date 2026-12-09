@@ -38,6 +38,25 @@
 }
 .d3-tip[hidden]{display:none}
 .d3-tip .sw{width:8px;height:8px;border-radius:50%;flex:none}
+.d3-ctrls{
+  position:fixed;right:16px;bottom:84px;z-index:5;display:flex;flex-direction:column;
+  border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--elev-1);overflow:hidden;
+  transition:right .32s var(--ease-out);
+}
+body:has(.panel.on) .d3-ctrls{right:400px}
+.d3-ctrls button{
+  width:36px;height:36px;display:grid;place-items:center;color:var(--text-2);
+  transition:background-color .12s ease,color .12s ease,transform .16s var(--ease-out);
+}
+.d3-ctrls button+button{border-top:1px solid var(--line)}
+.d3-ctrls button .ic{width:16px;height:16px;vertical-align:0}
+.d3-ctrls button:active{transform:scale(.92)}
+@media (hover:hover) and (pointer:fine){
+  .d3-ctrls button:hover{background:var(--surface-2);color:var(--text)}
+}
+@media (max-width:720px){
+  .d3-ctrls{display:none}
+}
 .d3-sim{padding:2px 14px 14px;display:flex;flex-direction:column;gap:10px}
 .d3-row{display:flex;flex-direction:column;gap:2px}
 .d3-inline{display:flex;align-items:center;justify-content:space-between;gap:8px}

@@ -36,6 +36,7 @@ const I18N = {
     frictionDrop: (a, b) => `Kitka ${a} → ${b}`,
     camSearchLabel: "Hae kameraa tai paikkaa", camSearchPh: "Hae kameraa, tietä tai paikkaa", clearSearch: "Tyhjennä haku",
     camNone: "Ei osumia", place3d: "3D-alue", map2d: "2D ↗",
+    favCamsLabel: "Suosikkikamerat", camEye: "Kelikameran silmin", shareCam: "Kopioi linkki", favAdd: "Lisää suosikkeihin", favRem: "Poista suosikeista",
     cls: { kuiva: "Kuiva", kostea: "Kostea", "märkä": "Märkä", luminen: "Luminen", ohut: "Ohut kerros", "jää/kuura": "Jää / kuura", none: "Ei mittausta" },
   },
   en: {
@@ -63,6 +64,7 @@ const I18N = {
     frictionDrop: (a, b) => `Friction ${a} → ${b}`,
     camSearchLabel: "Search cameras or places", camSearchPh: "Search camera, road or place", clearSearch: "Clear search",
     camNone: "No matches", place3d: "3D area", map2d: "2D ↗",
+    favCamsLabel: "Favorite cameras", camEye: "Camera-eye view", shareCam: "Copy link", favAdd: "Add to favorites", favRem: "Remove from favorites",
     cls: { kuiva: "Dry", kostea: "Damp", "märkä": "Wet", luminen: "Snowy", ohut: "Thin layer", "jää/kuura": "Ice / frost", none: "No data" },
   },
 };
@@ -105,6 +107,7 @@ function applyLangUI() {
   syncUrl();
   if (app.tile) {
     renderUpdatedTime();
+    renderFavCams();
     renderTimeline();
     renderCameraCards();
     renderWorsening();
@@ -152,16 +155,19 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111722);
 scene.fog = new THREE.FogExp2(0x111722, 0.00048);
 
-// 1-draw-call vertical gradient Sky Dome with physically occluded shader sun (always behind horizon & ground!)
+// 1-draw-call vertical gradient Sky Dome with shader sun & subtle drifting Nordic clouds (0 extra draw calls!)
 const skyUniforms = {
   topColor: { value: new THREE.Color(0x0b1120) },
   horizonColor: { value: new THREE.Color(0x182236) },
   sunDir: { value: new THREE.Vector3(0, 1, 0) },
   sunColor: { value: new THREE.Color(0xffe6b8) },
   sunIntensity: { value: 0.0 },
+  cloudColor: { value: new THREE.Color(0x3a4a66) },
+  cloudCover: { value: 0.44 },
+  uTime: { value: 0.0 },
 };
 const skyDome = new THREE.Mesh(
-  new THREE.SphereGeometry(3600, 24, 14),
+  new THREE.SphereGeometry(3600, 28, 16),
   new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -180,10 +186,35 @@ const skyDome = new THREE.Mesh(
       uniform vec3 sunDir;
       uniform vec3 sunColor;
       uniform float sunIntensity;
+      uniform vec3 cloudColor;
+      uniform float cloudCover;
+      uniform float uTime;
       varying vec3 vPos;
+      float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise2(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.52;
+        for (int i = 0; i < 4; i++) { v += a * noise2(p); p *= 2.04; a *= 0.5; }
+        return v;
+      }
       void main() {
         float h = clamp(vPos.y * 2.2, 0.0, 1.0);
         vec3 col = mix(horizonColor, topColor, pow(h, 0.65));
+        if (vPos.y > 0.025) {
+          vec2 uv = vPos.xz / (vPos.y + 0.16) * 0.72 + vec2(uTime * 0.35, uTime * 0.14);
+          float n = fbm(uv);
+          float c = smoothstep(1.0 - cloudCover, 1.0 - cloudCover + 0.32, n);
+          float fade = smoothstep(0.025, 0.22, vPos.y) * smoothstep(0.95, 0.35, vPos.y);
+          col = mix(col, cloudColor, c * fade * 0.42);
+        }
         if (sunIntensity > 0.01 && vPos.y > 0.0) {
           float s = max(dot(vPos, sunDir), 0.0);
           float glow = pow(s, 18.0) * 0.42 + pow(s, 480.0) * 1.1;
@@ -196,7 +227,7 @@ const skyDome = new THREE.Mesh(
 );
 scene.add(skyDome);
 
-const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 4, 6000);
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 2.5, 6000);
 
 const hemiLight = new THREE.HemisphereLight(0x8ca8d4, 0x2a3345, 1.05);
 scene.add(hemiLight);
@@ -213,9 +244,12 @@ const camState = {
   targetDist: VIEWS.interchange.dist, targetTheta: VIEWS.interchange.theta, targetPhi: VIEWS.interchange.phi,
 };
 
+const CAM_MIN_DIST = 22, CAM_MAX_DIST = 1650, CAM_MIN_PHI = 0.18, CAM_MAX_PHI = 1.44;
+const compassNeedle = $("c-needle");
+
 function updateCameraTransform(dt) {
-  const k = app.reducedMotion ? 1 : (1 - Math.exp(-6.0 * dt));
-  const kY = app.reducedMotion ? 1 : (1 - Math.exp(-2.8 * dt)); // gentle vertical damping prevents terrain bobbing
+  const k = app.reducedMotion ? 1 : (1 - Math.exp(-8.5 * dt));
+  const kY = app.reducedMotion ? 1 : (1 - Math.exp(-3.4 * dt)); // gentle vertical damping prevents terrain bobbing
   camState.tx += (camState.targetTx - camState.tx) * k;
   camState.tz += (camState.targetTz - camState.tz) * k;
   camState.dist += (camState.targetDist - camState.dist) * k;
@@ -227,13 +261,14 @@ function updateCameraTransform(dt) {
 
   const sinP = Math.sin(camState.phi);
   const cosP = Math.cos(camState.phi);
-  camera.position.set(
-    camState.tx + camState.dist * sinP * Math.sin(camState.theta),
-    camState.groundY + camState.dist * cosP,
-    camState.tz + camState.dist * sinP * Math.cos(camState.theta)
-  );
-  camera.lookAt(camState.tx, camState.groundY + 4, camState.tz);
+  const cx = camState.tx + camState.dist * sinP * Math.sin(camState.theta);
+  const cz = camState.tz + camState.dist * sinP * Math.cos(camState.theta);
+  const minSafeY = getTerrainY(cx, cz) + 3.2;
+  const cy = Math.max(minSafeY, camState.groundY + camState.dist * cosP);
+  camera.position.set(cx, cy, cz);
+  camera.lookAt(camState.tx, camState.groundY + Math.min(4.5, camState.dist * 0.08), camState.tz);
   skyDome.position.copy(camera.position);
+  if (compassNeedle) compassNeedle.style.transform = `rotate(${(-camState.theta * 180 / Math.PI).toFixed(1)}deg)`;
 }
 
 // Multi-touch + mouse camera controller (1-finger pan, 2-finger pinch zoom + twist/tilt, right/Shift-drag orbit)
@@ -279,7 +314,7 @@ canvas.addEventListener("pointermove", (e) => {
 
     // Pinch zoom
     const ratio = pinchDist0 / dist;
-    camState.targetDist = Math.max(95, Math.min(1650, camState.targetDist * ratio));
+    camState.targetDist = Math.max(CAM_MIN_DIST, Math.min(CAM_MAX_DIST, camState.targetDist * ratio));
     pinchDist0 = dist;
 
     // Two-finger twist to rotate + vertical drag to tilt
@@ -289,7 +324,7 @@ canvas.addEventListener("pointermove", (e) => {
     camState.targetTheta -= dAngle * 0.9;
     pinchAngle0 = angle;
 
-    camState.targetPhi = Math.max(0.22, Math.min(1.24, camState.targetPhi - (midY - pinchMidY0) * 0.0045));
+    camState.targetPhi = Math.max(CAM_MIN_PHI, Math.min(CAM_MAX_PHI, camState.targetPhi - (midY - pinchMidY0) * 0.0045));
     pinchMidY0 = midY;
     return;
   }
@@ -302,9 +337,9 @@ canvas.addEventListener("pointermove", (e) => {
 
   if (pointerMode === "orbit") {
     camState.targetTheta -= dx * 0.0055;
-    camState.targetPhi = Math.max(0.22, Math.min(1.24, camState.targetPhi - dy * 0.0045));
+    camState.targetPhi = Math.max(CAM_MIN_PHI, Math.min(CAM_MAX_PHI, camState.targetPhi - dy * 0.0045));
   } else if (pointerMode === "pan") {
-    const panScale = camState.targetDist * 0.0014;
+    const panScale = Math.max(0.05, camState.targetDist * 0.0014);
     const cosT = Math.cos(camState.theta);
     const sinT = Math.sin(camState.theta);
     camState.targetTx = Math.max(-2300, Math.min(2300, camState.targetTx - (dx * cosT + dy * sinT) * panScale));
@@ -333,11 +368,38 @@ function endPointer(e) {
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
 canvas.addEventListener("pointerleave", () => { canvas.style.cursor = ""; hideHoverTip(); });
+const zoomPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const zoomHit = new THREE.Vector3();
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
+  const prevDist = camState.targetDist;
   const factor = Math.exp(e.deltaY * 0.0011);
-  camState.targetDist = Math.max(95, Math.min(1650, camState.targetDist * factor));
+  const nextDist = Math.max(CAM_MIN_DIST, Math.min(CAM_MAX_DIST, prevDist * factor));
+  // Smooth zoom-to-cursor on the ground plane (just like MapLibre / Catjam)
+  if (nextDist < prevDist) {
+    pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(pointerNDC, camera);
+    zoomPlane.constant = -camState.groundY;
+    if (raycaster.ray.intersectPlane(zoomPlane, zoomHit)) {
+      const pull = Math.min(0.45, (1 - nextDist / prevDist) * 0.9);
+      camState.targetTx = Math.max(-2300, Math.min(2300, camState.targetTx + (zoomHit.x - camState.targetTx) * pull));
+      camState.targetTz = Math.max(-1900, Math.min(1900, camState.targetTz + (zoomHit.z - camState.targetTz) * pull));
+    }
+  }
+  camState.targetDist = nextDist;
 }, { passive: false });
+
+$("c-zin")?.addEventListener("click", () => {
+  camState.targetDist = Math.max(CAM_MIN_DIST, camState.targetDist * 0.72);
+});
+$("c-zout")?.addEventListener("click", () => {
+  camState.targetDist = Math.min(CAM_MAX_DIST, camState.targetDist * 1.38);
+});
+$("c-compass")?.addEventListener("click", () => {
+  camState.targetTheta = 0;
+  camState.targetPhi = Math.min(camState.targetPhi, 0.96);
+});
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -368,15 +430,25 @@ function createWindowTexture() {
       const wy = r * rh + 24;
       const ww = cw - 28;
       const wh = rh - 42;
-      if (p > 0.84) {
-        const warm = rnd();
-        g.fillStyle = warm > 0.35
-          ? `rgba(255, 232, 184, ${0.58 + rnd() * 0.35})`
-          : `rgba(208, 228, 255, ${0.42 + rnd() * 0.35})`;
+      if (p > 0.80) {
+        const tone = rnd();
+        if (tone > 0.45) {
+          g.fillStyle = `rgba(255, 224, 162, ${0.52 + rnd() * 0.42})`; // warm lamp
+        } else if (tone > 0.18) {
+          g.fillStyle = `rgba(255, 242, 214, ${0.44 + rnd() * 0.36})`; // soft neutral white
+        } else {
+          g.fillStyle = `rgba(186, 218, 255, ${0.34 + rnd() * 0.32})`; // cool TV / monitor glow
+        }
+        g.fillRect(wx, wy, ww, wh);
+        // Subtle half-drawn curtains on some rooms for natural variety
+        if (rnd() > 0.65) {
+          g.fillStyle = "rgba(14, 18, 26, 0.42)";
+          g.fillRect(wx, wy, ww * 0.38, wh);
+        }
       } else {
-        g.fillStyle = "#0e1218";
+        g.fillStyle = p > 0.68 ? "#141a24" : "#0e1218";
+        g.fillRect(wx, wy, ww, wh);
       }
-      g.fillRect(wx, wy, ww, wh);
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -1855,6 +1927,7 @@ async function initAll() {
   app.warnings = warnJson.warnings || [];
   renderWarnings(app.warnings);
   renderWorsening();
+  renderFavCams();
   renderCameraCards();
   renderTimeline();
   applyAtmosphere();
@@ -2274,6 +2347,9 @@ function openWorkCard(m) {
         <small><span>${ICONS.clock}Fintraffic</span></small>
       </div>
       <div class="status-acts">
+        <button type="button" class="sharebtn" id="panel-eye" aria-label="${escHtml(L.camEye)}" title="${escHtml(L.camEye)}">${ICONS.eye}</button>
+        <button type="button" class="sharebtn" id="panel-share" aria-label="${escHtml(L.shareCam)}" title="${escHtml(L.shareCam)}">${ICONS.link}</button>
+        <button type="button" class="favbtn" id="panel-fav" aria-pressed="${isFavCam(cam.id)}" aria-label="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}" title="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}">${ICONS.star}</button>
         <button type="button" class="x" id="panel-close" aria-label="Sulje">${CLOSE_SVG}</button>
       </div>
     </div>
@@ -2283,6 +2359,29 @@ function openWorkCard(m) {
     </div>
   `;
   $("panel-close").addEventListener("click", closeCameraPanel);
+  $("panel-eye")?.addEventListener("click", () => {
+    const yaw = findNearestHighwayYaw(x, z);
+    camState.targetTx = x + Math.sin(yaw) * 40;
+    camState.targetTz = z + Math.cos(yaw) * 40;
+    camState.targetTheta = yaw + Math.PI;
+    camState.targetDist = 36;
+    camState.targetPhi = 1.38;
+  });
+  $("panel-share")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    navigator.clipboard?.writeText(location.href).catch(() => {});
+    b.dataset.copied = "true";
+    setTimeout(() => { delete b.dataset.copied; }, 1400);
+  });
+  $("panel-fav")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    toggleFavCam(cam.id);
+    const on = isFavCam(cam.id);
+    b.setAttribute("aria-pressed", String(on));
+    const lbl = on ? T().favRem : T().favAdd;
+    b.setAttribute("aria-label", lbl);
+    b.title = lbl;
+  });
   p.inert = false;
   p.classList.add("on");
 }
@@ -2405,6 +2504,9 @@ function openWarnCard(w) {
         <small><span>${ICONS.clock}<span class="num">${escHtml(fmtWarnTime(w.onset))} – ${escHtml(fmtWarnTime(w.expires))}</span></span></small>
       </div>
       <div class="status-acts">
+        <button type="button" class="sharebtn" id="panel-eye" aria-label="${escHtml(L.camEye)}" title="${escHtml(L.camEye)}">${ICONS.eye}</button>
+        <button type="button" class="sharebtn" id="panel-share" aria-label="${escHtml(L.shareCam)}" title="${escHtml(L.shareCam)}">${ICONS.link}</button>
+        <button type="button" class="favbtn" id="panel-fav" aria-pressed="${isFavCam(cam.id)}" aria-label="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}" title="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}">${ICONS.star}</button>
         <button type="button" class="x" id="panel-close" aria-label="Sulje">${CLOSE_SVG}</button>
       </div>
     </div>
@@ -2417,6 +2519,29 @@ function openWarnCard(w) {
     </div>
   `;
   $("panel-close").addEventListener("click", closeCameraPanel);
+  $("panel-eye")?.addEventListener("click", () => {
+    const yaw = findNearestHighwayYaw(x, z);
+    camState.targetTx = x + Math.sin(yaw) * 40;
+    camState.targetTz = z + Math.cos(yaw) * 40;
+    camState.targetTheta = yaw + Math.PI;
+    camState.targetDist = 36;
+    camState.targetPhi = 1.38;
+  });
+  $("panel-share")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    navigator.clipboard?.writeText(location.href).catch(() => {});
+    b.dataset.copied = "true";
+    setTimeout(() => { delete b.dataset.copied; }, 1400);
+  });
+  $("panel-fav")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    toggleFavCam(cam.id);
+    const on = isFavCam(cam.id);
+    b.setAttribute("aria-pressed", String(on));
+    const lbl = on ? T().favRem : T().favAdd;
+    b.setAttribute("aria-label", lbl);
+    b.title = lbl;
+  });
   p.inert = false;
   p.classList.add("on");
 }
@@ -2760,7 +2885,8 @@ function sampleRoad(rt, dist) {
   const dx = b[0] - a[0], dz = b[1] - a[1];
   const l = Math.hypot(dx, dz) || 1;
   const y = (a[2] || 0) + ((b[2] || 0) - (a[2] || 0)) * t;
-  return { x: a[0] + dx * t, y, z: a[1] + dz * t, tx: dx / l, tz: dz / l };
+  const ty = ((b[2] || 0) - (a[2] || 0)) / l;
+  return { x: a[0] + dx * t, y, z: a[1] + dz * t, tx: dx / l, tz: dz / l, ty };
 }
 
 // ---- Authentic Finnish Seasonal Daylight, Sky Gradient & Weather Atmosphere ----
@@ -2894,6 +3020,12 @@ function applyAtmosphere() {
 
   skyUniforms.topColor.value.setHex(preset.top);
   skyUniforms.horizonColor.value.setHex(preset.hor);
+  skyUniforms.cloudCover.value = activePrecip !== "none" ? 0.78 : (s === "summer" ? 0.38 : 0.48);
+  skyUniforms.cloudColor.value.setHex(
+    t === "night" ? 0x26354f
+    : (t === "dawn" || t === "dusk") ? 0xd9a896
+    : activePrecip !== "none" ? 0x8f9dad : 0xedf4fc
+  );
   scene.background.setHex(preset.hor);
   scene.fog.color.setHex(preset.hor);
 
@@ -2949,7 +3081,7 @@ function applyAtmosphere() {
     : s === "autumn" ? 0xe8a856
     : s === "spring" ? 0xb8eb9e
     : s === "summer" ? 0x9ce08f
-    : 0x9aa8b5;
+    : (isBright ? 0x6f675d : 0x43464f); // bare leafless winter birch twigs!
   mats.spruce.color.setHex(spruceHex);
   mats.birch.color.setHex(birchHex);
 
@@ -2988,6 +3120,9 @@ const ICONS = {
   gauge: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
   therm: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>`,
   air: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M17 6h2"/><path d="M17 10h2"/></svg>`,
+  star: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+  link: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+  eye: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>`,
   drop: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>`,
   snow: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 15h.01"/><path d="M8 19h.01"/><path d="M12 17h.01"/><path d="M12 21h.01"/><path d="M16 15h.01"/><path d="M16 19h.01"/></svg>`,
   ice: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="2" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>`,
@@ -3235,6 +3370,64 @@ async function syncCameraPhotoForSlot(cam) {
   }
 }
 
+let FAV_CAMS = (() => {
+  try {
+    const a = JSON.parse(localStorage.getItem("favCams") || "[]");
+    return Array.isArray(a) ? a.filter((x) => typeof x === "string") : [];
+  } catch (_) { return []; }
+})();
+const isFavCam = (id) => FAV_CAMS.includes(id);
+function toggleFavCam(id) {
+  FAV_CAMS = isFavCam(id) ? FAV_CAMS.filter((x) => x !== id) : [id, ...FAV_CAMS];
+  try { localStorage.setItem("favCams", JSON.stringify(FAV_CAMS)); } catch (_) {}
+  renderFavCams();
+}
+function renderFavCams() {
+  const el = $("d3-favcams");
+  if (!el) return;
+  const byId = new Map((app.allCameras || []).map((c) => [c.id, c]));
+  const localIds = new Set((app.cameras || []).map((c) => c.id));
+  const list = FAV_CAMS.map((id) => byId.get(id)).filter(Boolean);
+  if (!list.length) { el.hidden = true; el.innerHTML = ""; return; }
+  el.hidden = false;
+  const L = T();
+  el.innerHTML = `<div class="favhead">${ICONS.star}<span>${escHtml(L.favCamsLabel)}</span></div>
+    <div class="favchips" role="list">${list.map((c) => {
+      let cls = c.thin ? "ohut" : (c.cls || "none");
+      if (app.slot < 24 && Array.isArray(c.h) && c.h[app.slot] !== undefined) {
+        const idx = c.h[app.slot];
+        cls = idx >= 0 && app.classes[idx] ? app.classes[idx] : "none";
+      }
+      const title = (c.names && (c.names[LANG] || c.names.fi)) || c.name || c.id;
+      const t = c.roadT != null ? c.roadT : c.airT;
+      const ext = !localIds.has(c.id);
+      return `<button type="button" class="favchip" role="listitem" data-fav-id="${escHtml(c.id)}">
+        <span class="sw" style="background:${CLS_COLOR[cls] || CLS_COLOR.none}"></span>
+        <span class="fn">${escHtml(title)}</span>
+        ${t != null ? `<span class="ft num">${fmtFi(t, 1, "\u00a0°C")}</span>` : ""}
+        ${ext ? `<span class="ft">${escHtml(L.map2d)}</span>` : ""}
+      </button>`;
+    }).join("")}</div>`;
+  el.querySelectorAll("button[data-fav-id]").forEach((b) => {
+    b.onclick = () => {
+      const id = b.dataset.favId;
+      const localCam = (app.cameras || []).find((c) => c.id === id);
+      if (localCam) {
+        if (window.innerWidth <= 720) {
+          const key = $("key");
+          if (key && !key.classList.contains("collapsed")) {
+            key.classList.add("collapsed");
+            $("d3-fold")?.setAttribute("aria-expanded", "false");
+          }
+        }
+        openCameraCard(localCam);
+      } else {
+        location.href = `../?view=2d&cam=${encodeURIComponent(id)}&lang=${encodeURIComponent(LANG)}`;
+      }
+    };
+  });
+}
+
 function closeCameraPanel() {
   const p = $("panel");
   p.classList.remove("on");
@@ -3344,6 +3537,9 @@ function openCameraCard(cam, skipFly = false) {
         </small>
       </div>
       <div class="status-acts">
+        <button type="button" class="sharebtn" id="panel-eye" aria-label="${escHtml(L.camEye)}" title="${escHtml(L.camEye)}">${ICONS.eye}</button>
+        <button type="button" class="sharebtn" id="panel-share" aria-label="${escHtml(L.shareCam)}" title="${escHtml(L.shareCam)}">${ICONS.link}</button>
+        <button type="button" class="favbtn" id="panel-fav" aria-pressed="${isFavCam(cam.id)}" aria-label="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}" title="${escHtml(isFavCam(cam.id) ? L.favRem : L.favAdd)}">${ICONS.star}</button>
         <button type="button" class="x" id="panel-close" aria-label="Sulje">${CLOSE_SVG}</button>
       </div>
     </div>
@@ -3367,6 +3563,29 @@ function openCameraCard(cam, skipFly = false) {
     </div>
   `;
   $("panel-close").addEventListener("click", closeCameraPanel);
+  $("panel-eye")?.addEventListener("click", () => {
+    const yaw = findNearestHighwayYaw(x, z);
+    camState.targetTx = x + Math.sin(yaw) * 40;
+    camState.targetTz = z + Math.cos(yaw) * 40;
+    camState.targetTheta = yaw + Math.PI;
+    camState.targetDist = 36;
+    camState.targetPhi = 1.38;
+  });
+  $("panel-share")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    navigator.clipboard?.writeText(location.href).catch(() => {});
+    b.dataset.copied = "true";
+    setTimeout(() => { delete b.dataset.copied; }, 1400);
+  });
+  $("panel-fav")?.addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    toggleFavCam(cam.id);
+    const on = isFavCam(cam.id);
+    b.setAttribute("aria-pressed", String(on));
+    const lbl = on ? T().favRem : T().favAdd;
+    b.setAttribute("aria-label", lbl);
+    b.title = lbl;
+  });
   // Momentum-based swipe-down dismiss on mobile sheet header (.panel .status)
   const statusEl = p.querySelector(".status");
   if (statusEl) {
@@ -3552,10 +3771,11 @@ function animate(ts) {
 
   updateCameraTransform(dt);
   updateLiveLocation(false);
+  if (!app.reducedMotion) skyUniforms.uTime.value = ts * 0.00018;
 
-  // Gently scale camera badges with zoom distance so they stay readable when zoomed out
+  // Gently scale camera badges with zoom distance so they stay crisp from street level (22 m) to overview!
   if (app.beaconMeshes.length) {
-    const s = Math.max(15, Math.min(44, camState.dist * 0.036));
+    const s = Math.max(5.5, Math.min(44, camState.dist * 0.036));
     for (let i = 0; i < app.beaconMeshes.length; i++) {
       app.beaconMeshes[i].scale.set(s, s, 1);
     }
@@ -3589,21 +3809,35 @@ function animate(ts) {
       const cx = s.x + rx;
       const cy = 0.25 + (s.y || 0);
       const cz = s.z + rz;
-      const yaw = Math.atan2(dx, dz);
+      const targetYaw = Math.atan2(dx, dz);
+      const targetPitch = Math.max(-0.28, Math.min(0.28, -Math.atan2((s.ty || 0) * v.dir, 1)));
+      if (v.yaw == null) {
+        v.yaw = targetYaw;
+        v.pitch = targetPitch;
+      } else {
+        const angK = app.reducedMotion ? 1 : (1 - Math.exp(-12 * dt));
+        let dYaw = targetYaw - v.yaw;
+        if (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        v.yaw += dYaw * angK;
+        v.pitch += (targetPitch - v.pitch) * angK;
+      }
 
       dummy.position.set(cx, cy, cz);
-      dummy.rotation.set(0, yaw, 0);
+      dummy.rotation.order = "YXZ";
+      dummy.rotation.set(v.pitch, v.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       v.bodyMesh.setMatrixAt(v.bucketIdx, dummy.matrix);
 
       // Position headlights & taillights at each vehicle type's actual front/rear bumper
       const hl = v.halfLen || 2.25;
-      dummy.position.set(cx + dx * hl, cy + 0.72, cz + dz * hl);
+      const fdx = Math.sin(v.yaw), fdz = Math.cos(v.yaw);
+      dummy.position.set(cx + fdx * hl, cy + 0.72, cz + fdz * hl);
       dummy.updateMatrix();
       app.headlightMesh.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(cx - dx * hl, cy + 0.78, cz - dz * hl);
+      dummy.position.set(cx - fdx * hl, cy + 0.78, cz - fdz * hl);
       if (v.braking) dummy.scale.set(1.45, 1.35, 1.2);
       dummy.updateMatrix();
       app.taillightMesh.setMatrixAt(i, dummy.matrix);

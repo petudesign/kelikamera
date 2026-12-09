@@ -45,6 +45,7 @@
       </div>
       <ul class="sugg" id="camres" role="listbox" hidden></ul>
     </div>
+    <div class="favcams" id="d3-favcams" hidden></div>
     <dl class="read d3-live" aria-live="polite">
       <div class="kv"><dt data-i18n="airFmi">Ilma (FMI · Espoo)</dt><dd class="num" id="fmi-temp">–</dd></div>
       <div class="kv"><dt data-i18n="snowDepth">Lumensyvyys</dt><dd class="num" id="fmi-snow">–</dd></div>
@@ -168,6 +169,12 @@
 </section>
 
 <div class="d3-tip" id="d3-tip" hidden></div>
+
+<div class="d3-ctrls" aria-label="Kameran ohjaimet">
+  <button type="button" id="c-zin" aria-label="Lähennä" title="Lähennä"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
+  <button type="button" id="c-zout" aria-label="Loitonna" title="Loitonna"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+  <button type="button" id="c-compass" aria-label="Suuntaa pohjoiseen" title="Suuntaa pohjoiseen"><svg class="ic" id="c-needle" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 3 15.5 12 12 10.5 8.5 12" fill="#ff4766" stroke="none"/><polygon points="12 21 8.5 12 12 13.5 15.5 12" fill="currentColor" stroke="none"/></svg></button>
+</div>
 
 <aside class="panel" id="panel" inert aria-label="Valittu kelikamera"></aside>
 
