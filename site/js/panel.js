@@ -14,9 +14,16 @@ function panelShown(){
 function syncCamUrl(id){
   try{
     const u=new URL(location);
+    u.searchParams.set("view","2d");
     if(id) u.searchParams.set("cam",id); else u.searchParams.delete("cam");
     history.replaceState(null,"",u);
   }catch{}
+  const b3=document.getElementById("btn-3d");
+  if(b3){
+    const q=new URLSearchParams({view:"3d",lang:LANG});
+    if(id) q.set("cam",id);
+    b3.href=`3d/?${q}`;
+  }
 }
 
 function closePanel(){

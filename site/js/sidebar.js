@@ -216,7 +216,8 @@ document.querySelectorAll('[role="tab"]').forEach(t=>t.onclick=()=>{
 });
 document.querySelectorAll(".lang button").forEach(b=>b.onclick=()=>{
   LANG=b.dataset.lang; try{localStorage.setItem("lang",LANG)}catch(e){}
-  const u=new URL(location); u.searchParams.set("lang",LANG); history.replaceState(null,"",u);
+  const u=new URL(location); u.searchParams.set("view","2d"); u.searchParams.set("lang",LANG); history.replaceState(null,"",u);
+  if(typeof syncCamUrl==="function") syncCamUrl(current&&current.type==="cam"?current.id:null);
   renderAll();
 });
 

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://weathercam.digitraffic.fi; font-src 'self'; connect-src 'self' https://tie.digitraffic.fi https://opendata.fmi.fi;">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="color-scheme" content="dark">
+<title>Kelikamera 3D · Kehä I / Leppävaara</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' style='background:%230a0a0a;border-radius:4px' width='22' height='22' viewBox='0 0 24 24' fill='none'><path fill-rule='evenodd' clip-rule='evenodd' d='M6.5 2.5h11a4 4 0 0 1 4 4v11a4 4 0 0 1-4 4h-1.2L14 14.9a5.2 5.2 0 1 0-4 0l-2.3 6.6H6.5a4 4 0 0 1-4-4v-11a4 4 0 0 1 4-4Z' fill='%23fafafa'/><circle cx='12' cy='10.2' r='2.5' fill='%23f5c518'/></svg>">
+<link rel="preload" href="../vendor/geist/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../css/app.css">
+<link rel="stylesheet" href="../css/demo3d.css">
+</head>
+<body>
+<canvas id="scene" aria-label="Kelikamera 3D-näkymä"></canvas>
+<div class="d3-loading" id="d3-loading" role="status">Ladataan 3D-näkymää…</div>
+
+<section class="key" id="key" aria-label="Kelikamera 3D -ohjaimet">
+  <header>
+    <div class="brand">
+      <svg class="mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule='evenodd' d="M6.5 2.5h11a4 4 0 0 1 4 4v11a4 4 0 0 1-4 4h-1.2L14 14.9a5.2 5.2 0 1 0-4 0l-2.3 6.6H6.5a4 4 0 0 1-4-4v-11a4 4 0 0 1 4-4Z" fill="currentColor"/><circle cx="12" cy="10.2" r="2.5" fill="var(--warn)"/></svg>
+      <h1>Kelikamera</h1>
+    </div>
+    <div class="d3-head-acts">
+      <time id="d3-updated">–</time>
+      <a href="../?view=2d" class="btn ghost d3-2d" id="btn-2d">2D</a>
+      <button type="button" class="fold" id="d3-fold" aria-label="Pienennä ohjaimet" aria-expanded="true" aria-controls="d3-body">
+        <svg class="ic ic-find" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        <svg class="ic ic-close" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+      </button>
+      <div class="lang" role="group" aria-label="Kieli / Language" id="lang-seg">
+        <button type="button" data-lang="fi" aria-pressed="true">FI</button><button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="tabpanel" id="d3-body">
+    <div class="camfind field">
+      <label for="camq" class="sr" data-i18n="camSearchLabel">Hae kameraa tai paikkaa</label>
+      <div class="in">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+        <input id="camq" autocomplete="off" enterkeyhint="search" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="camres" aria-autocomplete="list" placeholder="Hae kameraa, tietä tai paikkaa">
+        <button type="button" class="clr" id="camclr" hidden aria-label="Tyhjennä haku"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <ul class="sugg" id="camres" role="listbox" hidden></ul>
+    </div>
+    <dl class="read d3-live" aria-live="polite">
+      <div class="kv"><dt data-i18n="airFmi">Ilma (FMI · Espoo)</dt><dd class="num" id="fmi-temp">–</dd></div>
+      <div class="kv"><dt data-i18n="snowDepth">Lumensyvyys</dt><dd class="num" id="fmi-snow">–</dd></div>
+      <div class="kv"><dt data-i18n="roadSurface">Tienpinta (lähimmät)</dt><dd id="live-cond">–</dd></div>
+    </dl>
+    <p class="d3-meta num" id="live-meta">Haetaan FMI- ja Fintraffic-havaintoja…</p>
+
+    <div class="layers d3-layers">
+      <div class="layer-row" id="op-layers" role="group" aria-label="Karttatasot">
+        <button type="button" class="lchip" id="t-maint" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg><span data-i18n="maint">Suolaus ja auraus (3 h)</span></button>
+        <button type="button" class="lchip" id="t-works" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m20.9 18.55-8-15.98a1 1 0 0 0-1.8 0l-8 15.98"/><ellipse cx="12" cy="19" rx="9" ry="3"/></svg><span data-i18n="works">Tietyöt ja häiriöt</span></button>
+        <button type="button" class="lchip" id="t-signs" aria-pressed="true"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.387.56l2.307 2.22a1 1 0 0 1 0 1.44l-2.307 2.22A2 2 0 0 1 18 13H6a2 2 0 0 1-1.387-.56l-2.306-2.22a1 1 0 0 1 0-1.44l2.306-2.22A2 2 0 0 1 6 6z"/></svg><span data-i18n="signs">Opasteet</span></button>
+      </div>
+      <div class="mkey" id="maint-key" hidden>
+        <span><i style="background:#ec4899"></i><span data-i18n="salt">Suolaus</span></span>
+        <span><i style="background:#22d3ee"></i><span data-i18n="plow">Auraus</span></span>
+        <span><i style="background:#f59e0b"></i><span data-i18n="sand">Hiekoitus</span></span>
+      </div>
+    </div>
+
+    <details class="privacy d3-cams-sec" id="d3-cams-sec" hidden>
+      <summary>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>
+        <span data-i18n="areaCams">Kamerat alueella</span>
+        <span class="num d3-cams-n" id="d3-cams-n">0</span>
+        <svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </summary>
+      <ul class="list d3-camlist" id="d3-cams"></ul>
+    </details>
+
+    <details class="privacy d3-worse-sec" id="d3-worse-sec">
+      <summary>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/></svg>
+        <span data-i18n="worseTitle">Liukastumassa</span>
+        <span class="badge num" id="d3-worse-n" hidden></span>
+        <svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </summary>
+      <div id="d3-worse-body"></div>
+    </details>
+
+    <details class="privacy d3-warn-sec" id="d3-warnsec">
+      <summary>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        <span data-i18n="warnings">Liikennesäävaroitukset</span>
+        <span class="num d3-cams-n" id="d3-warn-n">0</span>
+        <svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </summary>
+      <div class="d3-warn-body" id="d3-warn-body"></div>
+    </details>
+
+    <details class="privacy" id="sim-drawer">
+      <summary>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" x2="20" y1="21" y2="21"/><line x1="4" x2="20" y1="14" y2="14"/><line x1="4" x2="20" y1="7" y2="7"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="14" r="2"/><circle cx="11" cy="21" r="2"/></svg>
+        <span data-i18n="simTitle">Simulaatio &amp; esikatselu</span>
+        <span class="badge" id="sim-badge" hidden data-i18n="manual">Manuaali</span>
+        <svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </summary>
+      <div class="d3-sim">
+        <div class="d3-row">
+          <span class="d3-lbl" data-i18n="surfaceLbl">Tienpinta</span>
+          <div class="layer-row" id="weather-seg" role="group" aria-label="Kelin esikatselu">
+            <button type="button" class="lchip" data-weather="live" aria-pressed="true">Live</button>
+            <button type="button" class="lchip" data-weather="kuiva" aria-pressed="false" data-i18n="wDry">Kuiva</button>
+            <button type="button" class="lchip" data-weather="märkä" aria-pressed="false" data-i18n="wWet">Märkä</button>
+            <button type="button" class="lchip" data-weather="luminen" aria-pressed="false" data-i18n="wSnow">Lumi</button>
+            <button type="button" class="lchip" data-weather="jää" aria-pressed="false" data-i18n="wIce">Jää</button>
+            <button type="button" class="lchip" data-weather="mixed" aria-pressed="false" data-i18n="wMixed">Sekakeli</button>
+          </div>
+        </div>
+
+        <div class="d3-inline">
+          <span class="d3-lbl" data-i18n="precipLbl">Sade</span>
+          <div class="lang" id="precip-seg" role="group" aria-label="Sadetyyppi">
+            <button type="button" data-precip="auto" aria-pressed="true">Live</button>
+            <button type="button" data-precip="none" aria-pressed="false" data-i18n="pNone">Ei</button>
+            <button type="button" data-precip="rain" aria-pressed="false" data-i18n="pRain">Vesi</button>
+            <button type="button" data-precip="snow" aria-pressed="false" data-i18n="pSnow">Lumi</button>
+          </div>
+        </div>
+
+        <div class="d3-inline">
+          <span class="d3-lbl" data-i18n="seasonLbl">Vuodenaika</span>
+          <div class="lang" id="season-seg" role="group" aria-label="Vuodenaika">
+            <button type="button" data-season="auto" aria-pressed="true">Auto</button>
+            <button type="button" data-season="spring" aria-pressed="false" data-i18n="sSpring">Kevät</button>
+            <button type="button" data-season="summer" aria-pressed="false" data-i18n="sSummer">Kesä</button>
+            <button type="button" data-season="autumn" aria-pressed="false" data-i18n="sAutumn">Syksy</button>
+            <button type="button" data-season="winter" aria-pressed="false" data-i18n="sWinter">Talvi</button>
+          </div>
+        </div>
+
+        <div class="d3-inline">
+          <span class="d3-lbl" data-i18n="lightLbl">Valaistus</span>
+          <div class="lang" id="time-seg" role="group" aria-label="Vuorokaudenaika">
+            <button type="button" data-time="auto" aria-pressed="true">Auto</button>
+            <button type="button" data-time="dawn" aria-pressed="false" data-i18n="tDawn">Aamu</button>
+            <button type="button" data-time="day" aria-pressed="false" data-i18n="tDay">Päivä</button>
+            <button type="button" data-time="dusk" aria-pressed="false" data-i18n="tDusk">Ilta</button>
+            <button type="button" data-time="night" aria-pressed="false" data-i18n="tNight">Yö</button>
+          </div>
+        </div>
+
+        <div class="d3-inline">
+          <span class="d3-lbl" data-i18n="speedLbl">Nopeus</span>
+          <div class="lang" id="speed-seg" role="group" aria-label="Animaation nopeus">
+            <button type="button" data-speed="1" aria-pressed="true">1×</button>
+            <button type="button" data-speed="2" aria-pressed="false">2×</button>
+            <button type="button" data-speed="4" aria-pressed="false">4×</button>
+          </div>
+        </div>
+
+        <div class="layer-row" role="group" aria-label="Tasot">
+          <button type="button" class="lchip" id="t-flow" aria-pressed="true" data-i18n="cars">Autot</button>
+          <button type="button" class="lchip" id="t-lights" aria-pressed="true" data-i18n="lights">Katuvalot</button>
+          <span class="d3-perf num"><span id="st-cars">–</span> · <span id="st-calls">–</span> dc · <span id="st-fps">–</span> fps</span>
+        </div>
+      </div>
+    </details>
+    <p class="d3-hint" data-i18n="navHint">Vedä: liikuta · Oikea nappi / Shift: kallista · Rulla: zoom</p>
+  </div>
+</section>
+
+<div class="d3-tip" id="d3-tip" hidden></div>
+
+<aside class="panel" id="panel" inert aria-label="Valittu kelikamera"></aside>
+
+<div class="timeline" id="timeline">
+  <button type="button" class="play" id="play" aria-label="Toista 24 h aikajana"></button>
+  <div class="tl">
+    <div class="tbars" id="tbars" aria-hidden="true"></div>
+    <input type="range" id="slider" min="0" max="24" value="24" step="1" aria-label="Aikajana">
+    <div class="tticks" id="tticks" aria-hidden="true"></div>
+  </div>
+  <output id="tlabel" for="slider"></output>
+</div>
+
+<script type="module" src="../js/demo3d.js"></script>
+</body>
+</html>

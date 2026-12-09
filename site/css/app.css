@@ -497,11 +497,19 @@ body:has(.panel.on) .maplibregl-ctrl-bottom-right{right:390px}
   .maplibregl-ctrl-bottom-right{display:none}
 }
 /* Aikajanan paikka työpöydällä: ei koskaan korttien alla (DECISIONS.md 2026-11-15).
-   Leveä näyttö: korttien välissä, keskitettynä vapaaseen tilaan; kamerapaneelin avautuessa väistää.
+   Leveä näyttö: keskitettynä ruutuun (väh. vasemman kortin oikealla puolella); kamerapaneelin
+   avautuessa keskittyy korttien väliin ja kutistuu tarvittaessa.
    Kapeampi läppäri (tai 200 % zoom): koko leveydellä alareunassa, ja kortit loppuvat sen yläpuolelle. */
 @media (min-width:1240px){
-  .timeline{left:392px;right:16px;width:auto;max-width:560px;margin:0 auto;transform:none;transition:right .32s var(--ease-out)}
-  body:has(.panel.on) .timeline{right:400px}
+  .timeline{
+    --tl-w:560px;
+    left:max(392px,calc(50% - var(--tl-w) / 2));right:auto;width:var(--tl-w);max-width:none;margin:0;transform:none;
+    transition:left .32s var(--ease-out),width .32s var(--ease-out);
+  }
+  body:has(.panel.on) .timeline{
+    --tl-w:min(560px,calc(100vw - 792px));
+    left:max(392px,calc(50% - 4px - var(--tl-w) / 2));
+  }
 }
 @media (min-width:721px) and (max-width:1239px){
   .timeline{left:16px;right:16px;width:auto;max-width:none;transform:none}
